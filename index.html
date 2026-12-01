@@ -74,6 +74,7 @@
                      display: grid; place-items: center }
   #play { background: var(--fg); color: var(--bg); border: 0 }
   #play svg { width: 28px; height: 28px }
+  #back svg, #fwd svg { width: 38px; height: 38px }
   body.playing #play { background: var(--lime) }
 </style>
 </head>
@@ -94,9 +95,9 @@
   <div class="bar"><div id="fill"></div><input id="seek" type="range" min="0" max="1" step="1" value="0"></div>
   <div class="times"><span id="tcur">0:00</span><span id="tdur">0:00</span></div>
   <div class="controls">
-    <button id="prev" aria-label="이전"><svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg></button>
+    <button id="back" aria-label="10초 뒤로"><svg viewBox="0 0 24 24"><path d="M12 5V2L7 6l5 4V7a6 6 0 1 1-6 6H4a8 8 0 1 0 8-8z"/><text x="12" y="16" font-size="6.5" font-weight="700" text-anchor="middle">10</text></svg></button>
     <button id="play" aria-label="재생"></button>
-    <button id="next" aria-label="다음"><svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg></button>
+    <button id="fwd" aria-label="10초 앞으로"><svg viewBox="0 0 24 24"><path d="M12 5V2l5 4-5 4V7a6 6 0 1 0 6 6h2a8 8 0 1 1-8-8z"/><text x="12" y="16" font-size="6.5" font-weight="700" text-anchor="middle">10</text></svg></button>
   </div>
 </footer>
 <audio id="audio" preload="auto"></audio>
@@ -224,8 +225,10 @@ async function load(i, autoplay) {
 
 $('play').innerHTML = ICON.play;
 $('play').onclick = () => audio.src ? (audio.paused ? audio.play() : audio.pause()) : load(cur, true);
-$('prev').onclick = () => load(cur - 1, true);
-$('next').onclick = () => load(cur + 1, true);
+// 10초 뒤로/앞으로 이동 (곡 넘기기는 목록 탭 또는 잠금화면 버튼으로)
+const skip = s => { if (audio.src) audio.currentTime = Math.min(Math.max(0, audio.currentTime + s), audio.duration || 0); };
+$('back').onclick = () => skip(-10);
+$('fwd').onclick = () => skip(10);
 $('sync').onclick = sync;
 $('seek').oninput = e => audio.currentTime = e.target.value;
 audio.onplay = () => { $('play').innerHTML = ICON.pause; document.body.classList.add('playing'); };
@@ -255,6 +258,7 @@ function setup() {
   const dpr = devicePixelRatio || 1, w = fx.clientWidth, h = fx.clientHeight;
   fx.width = w * dpr; fx.height = h * dpr; g.setTransform(dpr, 0, 0, dpr, 0, 0);
   cols = Math.floor(w / GAP); rows = Math.floor(h / GAP); ox = (w - cols * GAP) / 2;
+  if (cols < 1 || rows < 1) return;   // 화면이 아직 안 잡혔으면 건너뜀 (resize 때 다시 실행)
   // 격자 크기의 작은 캔버스에 글자를 그리고, 칠해진 칸 = 켜질 도트
   const c = document.createElement('canvas'); c.width = cols; c.height = rows;
   const x = c.getContext('2d'), F = s => `900 ${s}px -apple-system, Helvetica, Arial, sans-serif`;
@@ -277,6 +281,7 @@ function frame(now) {
   loopT = (loopT + dt) % LOOP;
   const e = logoAmt(loopT), c = clock;
   const B = [[], [], [], []];
+  if (!mask || mask.length !== cols * rows) return;
   for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
     const n = Math.sin(i * .16 + c * .9 + Math.sin(j * .12 - c * .5) * 1.8)
             * Math.cos(j * .1 - c * .6 + Math.sin(i * .08 + c * .3) * 1.5);
