@@ -6,43 +6,105 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="BR Run">
+<meta name="theme-color" content="#0d0d0f">
 <link rel="manifest" href="manifest.json">
 <title>BR Run</title>
 <style>
-  body { margin: 0; background: #000; color: #fff; font-family: -apple-system, sans-serif;
-         padding: calc(env(safe-area-inset-top) + 12px) 16px 40px; }
-  h1 { font-size: 14px; letter-spacing: .2em; color: #888; margin: 0 }
-  #now { font-size: 20px; font-weight: 700; min-height: 2.6em; margin: 16px 0 8px }
-  #time { color: #888; font-size: 13px; text-align: right }
-  input[type=range] { width: 100% }
-  .controls { display: flex; gap: 12px; margin: 16px 0 }
-  .controls button { flex: 1; height: 96px; font-size: 32px }
-  button { background: #1c1c1c; color: #fff; border: 0; border-radius: 14px; padding: 12px; font-size: 16px }
-  #sync { width: 100% }
-  #msg { color: #888; font-size: 13px; margin-top: 8px; min-height: 1.2em }
-  ul { list-style: none; padding: 0 }
-  li { padding: 14px 4px; border-bottom: 1px solid #1c1c1c; font-size: 15px }
-  li.off { color: #555 }
-  li.cur { color: #ff5a00 }
+  :root { --bg: #0d0d0f; --line: #1d1d22; --mid: #6a6a74; --fg: #f1f1f3; --lime: #c8f135;
+          --mono: ui-monospace, "SF Mono", Menlo, monospace; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent }
+  html, body { height: 100% }
+  /* 1depth 구조: 상단(도트) / 중단(목록, 스크롤) / 하단(플레이어 바) */
+  body { margin: 0; height: 100dvh; display: flex; flex-direction: column; overflow: hidden;
+         color: var(--fg); font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+         background: radial-gradient(circle, #1a1a1f 1px, transparent 1.5px) 0 0 / 7px 7px, var(--bg); }
+  button { font: inherit; color: inherit; cursor: pointer; border: 0; background: none }
+  svg { width: 24px; height: 24px; fill: currentColor }
+  .label { font: 600 11px var(--mono); letter-spacing: .18em; color: var(--mid) }
+
+  /* ① 상단: 루핑 도트 매트릭스 */
+  .hero { position: relative; flex: 0 0 auto; height: 34vh; min-height: 220px }
+  #fx { position: absolute; inset: 0; width: 100%; height: 100%;
+        -webkit-mask-image: linear-gradient(#000 75%, transparent); mask-image: linear-gradient(#000 75%, transparent) }
+  #sync { position: absolute; top: calc(env(safe-area-inset-top) + 12px); right: 16px; padding: 8px 12px;
+          font: 600 11px var(--mono); letter-spacing: .14em; border-radius: 99px;
+          background: rgba(13,13,15,.72); border: 1px solid #2a2a30; backdrop-filter: blur(8px) }
+  #sync::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%;
+                  background: var(--mid); margin-right: 8px; vertical-align: 1px }
+  #sync.busy::before { background: var(--lime); animation: blink 1s infinite }
+  @keyframes blink { 50% { opacity: .2 } }
+
+  /* ② 중단: 목록 */
+  .lib { flex: 1; overflow-y: auto; padding: 0 20px 16px; -webkit-overflow-scrolling: touch }
+  .lib-head { position: sticky; top: 0; z-index: 1; display: flex; justify-content: space-between; align-items: baseline;
+              padding: 10px 0 8px; background: var(--bg) }
+  #count { font: 11px var(--mono); color: var(--mid) }
+  #msg { min-height: 1.2em; font: 12px var(--mono); color: var(--mid) }
+  #msg:empty { display: none }
+  ul { list-style: none; margin: 0; padding: 0 }
+  li { display: grid; grid-template-columns: 26px 1fr 8px; gap: 12px; align-items: center;
+       padding: 14px 0; border-top: 1px solid var(--line) }
+  li .no { font: 12px var(--mono); color: var(--mid) }
+  li b { display: block; font-size: 16px }
+  li small { display: block; margin-top: 3px; color: #7c7c86; font-size: 12px;
+             white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+  li .st { width: 8px; height: 8px; border-radius: 50%; background: #3a3a42 }
+  li.ok .st { background: var(--fg) }
+  li.off { opacity: .45 }
+  li.cur b, li.cur .no { color: var(--lime) }
+  li.cur .st { background: var(--lime); box-shadow: 0 0 8px var(--lime) }
+
+  /* ③ 하단: 플레이어 바 */
+  .player { flex: 0 0 auto; padding: 14px 16px calc(env(safe-area-inset-bottom) + 12px);
+            background: rgba(18,18,21,.94); border-top: 1px solid #222228; backdrop-filter: blur(12px) }
+  .np { display: flex; align-items: center; gap: 10px; min-width: 0 }
+  .np i { flex: 0 0 6px; height: 6px; border-radius: 50%; background: var(--mid) }
+  body.playing .np i { background: var(--lime); box-shadow: 0 0 8px var(--lime) }
+  .np div { min-width: 0 }
+  #artist { display: block; font-size: 17px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+  #event { display: block; margin-top: 2px; color: #8a8a93; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+  .bar { position: relative; height: 16px; margin: 10px 0 2px;
+         background: radial-gradient(circle, #34343b 1.6px, transparent 2px) 0 50% / 8px 16px repeat-x }
+  #fill { position: absolute; inset: 0 auto 0 0; width: 0;
+          background: radial-gradient(circle, var(--lime) 1.9px, transparent 2.3px) 0 50% / 8px 16px repeat-x }
+  #seek { position: absolute; inset: 0; width: 100%; margin: 0; opacity: 0 }
+  .times { display: flex; justify-content: space-between; font: 11px var(--mono); color: var(--mid) }
+  .controls { display: grid; grid-template-columns: 1fr 1.4fr 1fr; gap: 10px; margin-top: 10px }
+  .controls button { height: 64px; border-radius: 18px; border: 1px solid #26262c; background: #16161a;
+                     display: grid; place-items: center }
+  #play { background: var(--fg); color: var(--bg); border: 0 }
+  #play svg { width: 28px; height: 28px }
+  body.playing #play { background: var(--lime) }
 </style>
 </head>
 <body>
-<h1>BOILER ROOM RUN</h1>
-<div id="now">-</div>
-<input id="seek" type="range" min="0" max="1" step="1" value="0">
-<div id="time">0:00 / 0:00</div>
-<div class="controls">
-  <button id="prev">⏮</button><button id="play">▶</button><button id="next">⏭</button>
-</div>
-<button id="sync">드라이브 동기화</button>
-<div id="msg"></div>
-<ul id="list"></ul>
+<header class="hero">
+  <canvas id="fx"></canvas>
+  <button id="sync">SYNC</button>
+</header>
+
+<section class="lib">
+  <div class="lib-head"><span class="label">LIBRARY</span><span id="count"></span></div>
+  <div id="msg"></div>
+  <ul id="list"></ul>
+</section>
+
+<footer class="player">
+  <div class="np"><i></i><div><b id="artist">—</b><span id="event">목록에서 믹스를 골라주세요</span></div></div>
+  <div class="bar"><div id="fill"></div><input id="seek" type="range" min="0" max="1" step="1" value="0"></div>
+  <div class="times"><span id="tcur">0:00</span><span id="tdur">0:00</span></div>
+  <div class="controls">
+    <button id="prev" aria-label="이전"><svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg></button>
+    <button id="play" aria-label="재생"></button>
+    <button id="next" aria-label="다음"><svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg></button>
+  </div>
+</footer>
 <audio id="audio" preload="auto"></audio>
 
 <script>
 // ===== 설정: 본인 값으로 바꾸기 (README 참고) =====
 const CLIENT_ID = '9488435660-1hdd43bd4mv0fujec0ee68284i2ds0jr.apps.googleusercontent.com';
-const FOLDER_ID = '1WB92dcqQMMC9DD1u8lh-bGDOj9TD0RaY';
+const FOLDER_ID = '1WB92dcqQMMC9DD1u8lh-bGDOj9TD0RaY';   // 데이터 서버(구글 드라이브) 폴더
 // ==================================================
 
 const $ = id => document.getElementById(id);
@@ -53,7 +115,18 @@ let tracks = JSON.parse(localStorage.tracks || '[]');   // [{id, name}]
 let cur = +(localStorage.cur || 0);
 const msg = s => $('msg').textContent = s;
 const fmt = s => isFinite(s) ? `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}` : '0:00';
-const title = t => t.name.replace(/\.[^.]+$/, '');
+const ICON = {
+  play: '<svg viewBox="0 0 24 24"><path d="M7 4v16l13-8z"/></svg>',
+  pause: '<svg viewBox="0 0 24 24"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>',
+};
+
+// 파일명 "20261127 Jayda G ｜ Boiler Room London： Jayda G.m4a" → 날짜/아티스트/이벤트로 분리
+function meta(t) {
+  const base = t.name.replace(/\.[^.]+$/, '').replace(/：/g, ':');
+  const m = base.match(/^(\d{4})(\d{2})(\d{2}) (.+?) [｜|] (.+)$/);
+  return m ? { date: `${m[1]}.${m[2]}.${m[3]}`, artist: m[4], event: m[5] }
+           : { date: '', artist: base, event: 'Boiler Room' };
+}
 
 // ---- 구글 로그인 (리다이렉트 방식: 홈 화면 앱에서도 동작) ----
 function login() {
@@ -73,47 +146,60 @@ if (hash.get('access_token')) {
   setTimeout(sync);
 }
 
-// ---- 동기화: 드라이브 폴더 목록 → 안 받은 곡을 폰에 저장 ----
+// ---- 동기화: 데이터 서버 폴더 목록 → 안 받은 곡을 폰에 저장 ----
 async function sync() {
   if (!localStorage.token || Date.now() > +localStorage.tokenExp) return login();
   const auth = { headers: { Authorization: 'Bearer ' + localStorage.token } };
-  msg('목록 가져오는 중…');
-  const q = encodeURIComponent(`'${FOLDER_ID}' in parents and trashed=false and mimeType contains 'audio'`);
-  const r = await fetch(`https://www.googleapis.com/drive/v3/files?q=${q}&orderBy=name&pageSize=1000&fields=files(id,name)`, auth);
-  if (r.status === 401) return login();
-  if (!r.ok) return msg('목록 오류: ' + r.status);
-  tracks = (await r.json()).files;
-  localStorage.tracks = JSON.stringify(tracks);
+  $('sync').classList.add('busy');
+  try {
+    msg('데이터 서버에서 목록 가져오는 중…');
+    const q = encodeURIComponent(`'${FOLDER_ID}' in parents and trashed=false and mimeType contains 'audio'`);
+    const r = await fetch(`https://www.googleapis.com/drive/v3/files?q=${q}&orderBy=name desc&pageSize=1000&fields=files(id,name)`, auth);
+    if (r.status === 401) return login();
+    if (!r.ok) return msg('목록 오류: ' + r.status);
+    tracks = (await r.json()).files;
+    localStorage.tracks = JSON.stringify(tracks);
 
-  const cache = await caches.open(CACHE);
-  // 드라이브에서 지운 곡은 폰에서도 삭제
-  for (const req of await cache.keys())
-    if (!tracks.some(t => req.url.endsWith('/' + t.id))) await cache.delete(req);
-  await render();
-
-  for (const [i, t] of tracks.entries()) {
-    if (await cache.match(key(t))) continue;
-    msg(`받는 중 ${i + 1}/${tracks.length}: ${title(t)}`);
-    const res = await fetch(`https://www.googleapis.com/drive/v3/files/${t.id}?alt=media`, auth);
-    if (!res.ok) return msg('다운로드 오류: ' + res.status);
-    await cache.put(key(t), res);
+    const cache = await caches.open(CACHE);
+    // 데이터 서버에서 지운 곡은 폰에서도 삭제
+    for (const req of await cache.keys())
+      if (!tracks.some(t => req.url.endsWith('/' + t.id))) await cache.delete(req);
     await render();
+
+    for (const [i, t] of tracks.entries()) {
+      if (await cache.match(key(t))) continue;
+      msg(`받는 중 ${i + 1}/${tracks.length} · ${meta(t).artist}`);
+      const res = await fetch(`https://www.googleapis.com/drive/v3/files/${t.id}?alt=media`, auth);
+      if (!res.ok) return msg('다운로드 오류: ' + res.status);
+      await cache.put(key(t), res);
+      await render();
+    }
+    msg('');
+  } finally {
+    $('sync').classList.remove('busy');
   }
-  msg('동기화 완료 — 데이터 없이 재생 가능');
 }
 
-// ---- 목록 그리기 (회색 = 아직 폰에 없음) ----
+// ---- 목록 그리기 (흰 점 = 폰에 저장됨, 라임 = 재생 중) ----
 async function render() {
   const cache = await caches.open(CACHE);
-  $('list').innerHTML = '';
+  let ok = 0;
+  const items = [];   // 다 만든 뒤 한 번에 교체 (동시에 여러 번 호출돼도 순서가 섞이지 않게)
   for (const [i, t] of tracks.entries()) {
-    const li = document.createElement('li');
-    li.textContent = title(t);
-    if (!(await cache.match(key(t)))) li.className = 'off';
-    if (i === cur) li.classList.add('cur');
+    const m = meta(t), li = document.createElement('li');
+    const saved = !!(await cache.match(key(t)));
+    ok += saved;
+    li.className = (saved ? 'ok' : 'off') + (i === cur ? ' cur' : '');
+    li.innerHTML = `<span class="no">${String(i + 1).padStart(2, '0')}</span>
+      <div><b></b><small></small></div><i class="st"></i>`;
+    li.querySelector('b').textContent = m.artist;
+    li.querySelector('small').textContent = [m.event, m.date].filter(Boolean).join(' · ');
     li.onclick = () => load(i, true);
-    $('list').append(li);
+    items.push(li);
   }
+  $('list').replaceChildren(...items);
+  $('count').textContent = tracks.length ? `${tracks.length} MIXES · ${ok} OFFLINE` : '';
+  if (!tracks.length) msg('SYNC를 눌러 데이터 서버에서 믹스를 받아오세요');
 }
 
 // ---- 재생 ----
@@ -121,32 +207,36 @@ async function load(i, autoplay) {
   if (!tracks.length) return;
   cur = (i + tracks.length) % tracks.length;
   localStorage.cur = cur;
-  const t = tracks[cur];
+  const t = tracks[cur], m = meta(t);
   const res = await (await caches.open(CACHE)).match(key(t));
-  if (!res) return msg('아직 폰에 없는 곡이에요. 동기화를 눌러주세요.');
+  if (!res) return msg('아직 폰에 없는 곡이에요. SYNC를 눌러주세요.');
   if (audio.src) URL.revokeObjectURL(audio.src);
   audio.src = URL.createObjectURL(await res.blob());
   // 앱이 꺼졌다 켜져도 듣던 위치부터 이어듣기
   const pos = +(localStorage['pos_' + t.id] || 0);
   audio.addEventListener('loadedmetadata', () => { audio.currentTime = pos; }, { once: true });
-  $('now').textContent = title(t);
-  navigator.mediaSession.metadata = new MediaMetadata({ title: title(t), artist: 'Boiler Room' });
+  $('artist').textContent = m.artist;
+  $('event').textContent = [m.event, m.date].filter(Boolean).join(' · ');
+  navigator.mediaSession.metadata = new MediaMetadata({ title: m.artist, artist: m.event, album: 'Boiler Room' });
   render();
   if (autoplay) audio.play();
 }
 
+$('play').innerHTML = ICON.play;
 $('play').onclick = () => audio.src ? (audio.paused ? audio.play() : audio.pause()) : load(cur, true);
 $('prev').onclick = () => load(cur - 1, true);
 $('next').onclick = () => load(cur + 1, true);
 $('sync').onclick = sync;
 $('seek').oninput = e => audio.currentTime = e.target.value;
-audio.onplay = () => $('play').textContent = '⏸';
-audio.onpause = () => $('play').textContent = '▶';
+audio.onplay = () => { $('play').innerHTML = ICON.pause; document.body.classList.add('playing'); };
+audio.onpause = () => { $('play').innerHTML = ICON.play; document.body.classList.remove('playing'); };
 audio.onended = () => { localStorage.removeItem('pos_' + tracks[cur].id); load(cur + 1, true); };
 audio.ontimeupdate = () => {
   $('seek').max = audio.duration || 1;
   $('seek').value = audio.currentTime;
-  $('time').textContent = `${fmt(audio.currentTime)} / ${fmt(audio.duration)}`;
+  $('fill').style.width = (audio.currentTime / (audio.duration || 1) * 100) + '%';
+  $('tcur').textContent = fmt(audio.currentTime);
+  $('tdur').textContent = fmt(audio.duration);
   if (Math.floor(audio.currentTime) % 5 === 0) localStorage['pos_' + tracks[cur].id] = audio.currentTime;
 };
 
@@ -155,6 +245,62 @@ navigator.mediaSession.setActionHandler('play', () => audio.play());
 navigator.mediaSession.setActionHandler('pause', () => audio.pause());
 navigator.mediaSession.setActionHandler('previoustrack', () => load(cur - 1, true));
 navigator.mediaSession.setActionHandler('nexttrack', () => load(cur + 1, true));
+
+// ---- 상단 루핑 도트 매트릭스 (참고 영상 스타일) ----
+// 10초 주기 반복: 흐르는 노이즈 → 도트가 'BR RUN' 글자로 맺힘 → 유지 → 다시 흩어짐
+// 재생 중엔 흐름이 빨라지고 글자 위 라임 패치가 움직임
+const fx = $('fx'), g = fx.getContext('2d'), GAP = 7, LOOP = 10;
+let cols, rows, ox, mask, clock = 0, loopT = 0, prev = 0;
+function setup() {
+  const dpr = devicePixelRatio || 1, w = fx.clientWidth, h = fx.clientHeight;
+  fx.width = w * dpr; fx.height = h * dpr; g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  cols = Math.floor(w / GAP); rows = Math.floor(h / GAP); ox = (w - cols * GAP) / 2;
+  // 격자 크기의 작은 캔버스에 글자를 그리고, 칠해진 칸 = 켜질 도트
+  const c = document.createElement('canvas'); c.width = cols; c.height = rows;
+  const x = c.getContext('2d'), F = s => `900 ${s}px -apple-system, Helvetica, Arial, sans-serif`;
+  x.font = F(10);
+  const size = Math.min(10 * cols * 0.84 / x.measureText('BR RUN').width, rows * 0.55);
+  x.font = F(size); x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillStyle = '#fff';
+  x.fillText('BR RUN', cols / 2, rows * 0.5);
+  const d = x.getImageData(0, 0, cols, rows).data;
+  mask = new Uint8Array(cols * rows).map((_, i) => d[i * 4 + 3] > 110 ? 1 : 0);
+}
+// 루프 안에서 글자 선명도(0~1): 0~2.5초 노이즈, 2.5~3.7초 맺힘, ~8.5초 유지, ~9.7초 흩어짐
+const smooth = k => (k = Math.min(1, Math.max(0, k)), k * k * (3 - 2 * k));
+const logoAmt = t => smooth((t - 2.5) / 1.2) * (1 - smooth((t - 8.5) / 1.2));
+const COLORS = ['#2b2b31', '#5d5d66', '#f1f1f3', '#c8f135'];   // 어두운 회색 / 회색 / 흰색 / 라임
+function frame(now) {
+  requestAnimationFrame(frame);
+  if (now - prev < 33) return;                       // 30fps로 제한 (배터리 절약)
+  const dt = Math.min(now - prev, 100) / 1000; prev = now;
+  clock += dt * (audio.paused ? 0.35 : 1);
+  loopT = (loopT + dt) % LOOP;
+  const e = logoAmt(loopT), c = clock;
+  const B = [[], [], [], []];
+  for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
+    const n = Math.sin(i * .16 + c * .9 + Math.sin(j * .12 - c * .5) * 1.8)
+            * Math.cos(j * .1 - c * .6 + Math.sin(i * .08 + c * .3) * 1.5);
+    let v = (n + 1) / 2; v *= v;
+    const on = mask[j * cols + i];
+    v = on ? v + (1 - v) * e : v * (1 - e * .75);
+    let b = v > .72 ? 2 : v > .3 ? 1 : 0;
+    if (on && e > .5 && Math.sin(i * .35 - c * 1.6) * Math.cos(j * .4 + c) > .55) b = 3;
+    B[b].push(i, j, v);
+  }
+  g.clearRect(0, 0, fx.clientWidth, fx.clientHeight);
+  B.forEach((a, b) => {
+    g.fillStyle = COLORS[b]; g.beginPath();
+    for (let q = 0; q < a.length; q += 3) {
+      const r = GAP * (.16 + .3 * Math.min(1, a[q + 2] * 1.25));
+      const x = ox + (a[q] + .5) * GAP, y = (a[q + 1] + .5) * GAP;
+      g.moveTo(x + r, y); g.arc(x, y, r, 0, 6.2832);
+    }
+    g.fill();
+  });
+}
+setup();
+addEventListener('resize', setup);
+requestAnimationFrame(frame);
 
 navigator.storage?.persist?.();               // 저장한 곡이 자동 삭제되지 않게 요청
 navigator.serviceWorker?.register('sw.js');   // 오프라인에서도 앱 화면이 열리게
