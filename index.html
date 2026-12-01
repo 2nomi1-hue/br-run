@@ -42,15 +42,16 @@
   #msg { min-height: 1.2em; font: 12px var(--mono); color: var(--mid) }
   #msg:empty { display: none }
   ul { list-style: none; margin: 0; padding: 0 }
-  li { display: grid; grid-template-columns: 26px 1fr 8px; gap: 12px; align-items: center;
+  li { display: grid; grid-template-columns: 26px 1fr auto; gap: 12px; align-items: center;
        padding: 14px 0; border-top: 1px solid var(--line) }
   li .no { font: 12px var(--mono); color: var(--mid) }
   li b { display: block; font-size: 16px }
   li small { display: block; margin-top: 3px; color: #7c7c86; font-size: 12px;
              white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
-  li .st { width: 8px; height: 8px; border-radius: 50%; background: #3a3a42 }
-  li.ok .st { background: var(--fg) }
-  li.off { opacity: .45 }
+  /* 상태 표시: 빈 원 = 아직 폰에 없음(탭하면 받기) / 흰 점 = 저장됨 / 숫자% = 받는 중 */
+  li .st { width: 8px; height: 8px; border-radius: 50%; border: 1px solid #55555e; font: 11px var(--mono) }
+  li.ok .st { background: var(--fg); border-color: var(--fg) }
+  li.dl .st { width: auto; height: auto; border: 0; color: var(--lime) }
   li.cur b, li.cur .no { color: var(--lime) }
   li.cur .st { background: var(--lime); box-shadow: 0 0 8px var(--lime) }
 
@@ -138,50 +139,84 @@ function login() {
   });
   location.href = 'https://accounts.google.com/o/oauth2/v2/auth?' + p;
 }
-// 로그인 후 돌아오면 주소 뒤(#)에 붙은 토큰을 저장하고 바로 동기화
+const tokenOk = () => localStorage.token && Date.now() < +localStorage.tokenExp;
+const auth = () => ({ headers: { Authorization: 'Bearer ' + localStorage.token } });
+// 로그인 후 돌아오면 주소 뒤(#)에 붙은 토큰을 저장 → 목록 갱신 → 받으려던 곡이 있으면 이어서 받기
 const hash = new URLSearchParams(location.hash.slice(1));
 if (hash.get('access_token')) {
   localStorage.token = hash.get('access_token');
   localStorage.tokenExp = Date.now() + hash.get('expires_in') * 1000;
   history.replaceState(null, '', location.pathname);
-  setTimeout(sync);
+  setTimeout(async () => {
+    await sync();
+    const id = localStorage.pending, i = tracks.findIndex(t => t.id === id);
+    localStorage.removeItem('pending');
+    if (i >= 0) load(i, true);
+  });
 }
 
-// ---- 동기화: 데이터 서버 폴더 목록 → 안 받은 곡을 폰에 저장 ----
+// ---- SYNC: 데이터 서버 폴더의 곡 목록(텍스트)만 가져옴. 파일은 곡을 탭할 때 받음 ----
 async function sync() {
-  if (!localStorage.token || Date.now() > +localStorage.tokenExp) return login();
-  const auth = { headers: { Authorization: 'Bearer ' + localStorage.token } };
+  if (!tokenOk()) return login();
   $('sync').classList.add('busy');
   try {
     msg('데이터 서버에서 목록 가져오는 중…');
     const q = encodeURIComponent(`'${FOLDER_ID}' in parents and trashed=false and mimeType contains 'audio'`);
-    const r = await fetch(`https://www.googleapis.com/drive/v3/files?q=${q}&orderBy=name desc&pageSize=1000&fields=files(id,name)`, auth);
+    const r = await fetch(`https://www.googleapis.com/drive/v3/files?q=${q}&orderBy=name desc&pageSize=1000&fields=files(id,name)`, auth());
     if (r.status === 401) return login();
     if (!r.ok) return msg('목록 오류: ' + r.status);
+    const playingId = tracks[cur]?.id;
     tracks = (await r.json()).files;
     localStorage.tracks = JSON.stringify(tracks);
+    cur = Math.max(0, tracks.findIndex(t => t.id === playingId));   // 목록이 바뀌어도 재생 중인 곡 위치 유지
+    localStorage.cur = cur;
 
-    const cache = await caches.open(CACHE);
     // 데이터 서버에서 지운 곡은 폰에서도 삭제
+    const cache = await caches.open(CACHE);
     for (const req of await cache.keys())
       if (!tracks.some(t => req.url.endsWith('/' + t.id))) await cache.delete(req);
-    await render();
-
-    for (const [i, t] of tracks.entries()) {
-      if (await cache.match(key(t))) continue;
-      msg(`받는 중 ${i + 1}/${tracks.length} · ${meta(t).artist}`);
-      const res = await fetch(`https://www.googleapis.com/drive/v3/files/${t.id}?alt=media`, auth);
-      if (!res.ok) return msg('다운로드 오류: ' + res.status);
-      await cache.put(key(t), res);
-      await render();
-    }
     msg('');
+    await render();
   } finally {
     $('sync').classList.remove('busy');
   }
 }
 
-// ---- 목록 그리기 (흰 점 = 폰에 저장됨, 라임 = 재생 중) ----
+// ---- 곡 1개 받기 (진행률을 목록 오른쪽에 % 로 표시) ----
+const busy = {};   // 받는 중인 곡 id → 진행률
+async function download(t) {
+  if (t.id in busy) return false;                       // 이미 받는 중이면 무시
+  if (!tokenOk()) { localStorage.pending = t.id; login(); return false; }
+  busy[t.id] = 0; render();
+  try {
+    const res = await fetch(`https://www.googleapis.com/drive/v3/files/${t.id}?alt=media`, auth());
+    if (res.status === 401) { localStorage.pending = t.id; login(); return false; }
+    if (!res.ok) { msg('다운로드 오류: ' + res.status); return false; }
+    const total = +res.headers.get('Content-Length') || 0, reader = res.body.getReader(), parts = [];
+    for (let got = 0; ;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      parts.push(value); got += value.length;
+      const p = total ? Math.floor(got / total * 100) : 0;
+      if (p !== busy[t.id]) {
+        busy[t.id] = p;
+        const st = document.querySelector(`li[data-id="${t.id}"] .st`);
+        if (st) st.textContent = p + '%';
+      }
+    }
+    const blob = new Blob(parts, { type: res.headers.get('Content-Type') || 'audio/mp4' });
+    await (await caches.open(CACHE)).put(key(t), new Response(blob));
+    return true;
+  } catch {
+    msg('다운로드 실패 — 네트워크를 확인해주세요');
+    return false;
+  } finally {
+    delete busy[t.id];
+    render();
+  }
+}
+
+// ---- 목록 그리기 (빈 원 = 폰에 없음, 흰 점 = 저장됨, % = 받는 중, 라임 = 재생 중) ----
 async function render() {
   const cache = await caches.open(CACHE);
   let ok = 0;
@@ -190,27 +225,33 @@ async function render() {
     const m = meta(t), li = document.createElement('li');
     const saved = !!(await cache.match(key(t)));
     ok += saved;
-    li.className = (saved ? 'ok' : 'off') + (i === cur ? ' cur' : '');
+    li.dataset.id = t.id;
+    li.className = (t.id in busy ? 'dl' : saved ? 'ok' : '') + (i === cur ? ' cur' : '');
     li.innerHTML = `<span class="no">${String(i + 1).padStart(2, '0')}</span>
       <div><b></b><small></small></div><i class="st"></i>`;
     li.querySelector('b').textContent = m.artist;
     li.querySelector('small').textContent = [m.event, m.date].filter(Boolean).join(' · ');
+    if (t.id in busy) li.querySelector('.st').textContent = busy[t.id] + '%';
     li.onclick = () => load(i, true);
     items.push(li);
   }
   $('list').replaceChildren(...items);
   $('count').textContent = tracks.length ? `${tracks.length} MIXES · ${ok} OFFLINE` : '';
-  if (!tracks.length) msg('SYNC를 눌러 데이터 서버에서 믹스를 받아오세요');
+  if (!tracks.length) msg('SYNC를 눌러 데이터 서버의 목록을 불러오세요');
 }
 
-// ---- 재생 ----
+// ---- 재생: 폰에 있으면 바로, 없으면 받은 뒤 재생 ----
 async function load(i, autoplay) {
   if (!tracks.length) return;
-  cur = (i + tracks.length) % tracks.length;
+  const idx = (i + tracks.length) % tracks.length, t = tracks[idx], m = meta(t);
+  const cache = await caches.open(CACHE);
+  let res = await cache.match(key(t));
+  if (!res) {
+    if (!autoplay || !await download(t)) return;      // 앱을 열 때(자동 로드)는 받지 않음
+    res = await cache.match(key(t));
+  }
+  cur = idx;
   localStorage.cur = cur;
-  const t = tracks[cur], m = meta(t);
-  const res = await (await caches.open(CACHE)).match(key(t));
-  if (!res) return msg('아직 폰에 없는 곡이에요. SYNC를 눌러주세요.');
   if (audio.src) URL.revokeObjectURL(audio.src);
   audio.src = URL.createObjectURL(await res.blob());
   // 앱이 꺼졌다 켜져도 듣던 위치부터 이어듣기
@@ -220,7 +261,8 @@ async function load(i, autoplay) {
   $('event').textContent = [m.event, m.date].filter(Boolean).join(' · ');
   navigator.mediaSession.metadata = new MediaMetadata({ title: m.artist, artist: m.event, album: 'Boiler Room' });
   render();
-  if (autoplay) audio.play();
+  // 받는 시간이 길면 아이폰이 자동재생을 막을 수 있음 → 그땐 ▶를 눌러달라고 안내
+  if (autoplay) audio.play().catch(() => msg('준비 완료 — ▶ 버튼을 눌러 재생하세요'));
 }
 
 $('play').innerHTML = ICON.play;
